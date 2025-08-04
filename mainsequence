@@ -1,0 +1,102 @@
+// ===POWER QUERY M CODE===
+// Step 1: Load Posted Sales Invoices
+// ======================
+let
+    SourceInvoices = Excel.Workbook(File.Contents("data/Posted_Sales_Invoices.xlsx"), null, true),
+    Invoices = SourceInvoices{[Name="Posted_Sales_Invoices"]}[Content],
+    Invoices_Typed = Table.TransformColumnTypes(Invoices, {
+        {"Document No.", type text},
+        {"Document Date", type date}
+    })
+in
+    Invoices_Typed
+// ======================
+// Step 2: Load Posted Sales Invoice Lines
+// ======================
+let
+    SourceLines = Excel.Workbook(File.Contents("data/Posted_Sales_Invoice_Lines.xlsx"), null, true),
+    Lines = SourceLines{[Name="Posted_Sales_Invoice_Lines"]}[Content],
+    Lines_Typed = Table.TransformColumnTypes(Lines, {
+        {"Document No.", type text},
+        {"Amount", type number},
+        {"Type", type text},
+        {"Customer No.", type text}
+    })
+in
+    Lines_Typed
+// ======================
+// Step 3: Merge Lines with Invoices to bring in Document Date
+// ======================
+let
+    MergedLines = Table.NestedJoin(Lines_Typed, {"Document No."}, Invoices_Typed, {"Document No."}, "Invoices", JoinKind.LeftOuter),
+    LinesWithDate = Table.ExpandTableColumn(MergedLines, "Invoices", {"Document Date"})
+in
+    LinesWithDate
+// ======================
+// Step 4: Filter only Item lines (exclude service/charge lines)
+// ======================
+let
+    FilteredItems = Table.SelectRows(LinesWithDate, each [Type] = "Item")
+in
+    FilteredItems
+
+// ======================
+// Step 5: Merge with General Lookup Table to enrich with Broker, Client, Executive
+// ======================
+let
+    SourceLookup = Excel.Workbook(File.Contents("data/General_lookup_table.xlsx"), null, true),
+    Lookup = SourceLookup{[Name="General_lookup_table"]}[Content],
+    Lookup_Typed = Table.TransformColumnTypes(Lookup, {
+        {"Client", type text},
+        {"Broker", type text},
+        {"Executive", type text}
+    }),
+
+    MergedAll = Table.NestedJoin(FilteredItems, {"Customer No."}, Lookup_Typed, {"Client"}, "General_lookup_table", JoinKind.LeftOuter),
+    ExpandedAll = Table.ExpandTableColumn(MergedAll, "General_lookup_table", {"Broker", "Executive"})
+in
+    ExpandedAll
+// ======================
+// Step 6: Add Month column from Document Date
+// ======================
+let
+    AddMonth = Table.AddColumn(ExpandedAll, "Month", each Date.MonthName([Document Date]), type text)
+in
+    AddMonth
+
+DAX CODE
+
+-- Total Sales Amount
+Ventas Totales :=
+SUM('Ventas'[Amount])
+-- Total Sales per Month
+Ventas por Mes :=
+CALCULATE(
+    [Ventas Totales],
+    ALLEXCEPT('Ventas', 'Ventas'[Mes])
+)
+-- Top 5 Clients by Sales
+Top 5 Clientes :=
+TOPN(
+    5,
+    SUMMARIZE(
+        'Sales',
+        'Sales'[Client],
+        "Total Sales", [Total Sales]
+    ),
+    [Total Sales],
+    DESC
+)
+-- Top 5 Brokers by Total Sales
+Top 5 Brokers :=
+TOPN(
+    5,
+    SUMMARIZE(
+        'Sales',
+        'Sales'[Broker],
+        [Total Sales]
+    ),
+    [Total Sales],
+    DESC
+)
+
